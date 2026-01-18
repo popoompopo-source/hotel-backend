@@ -10,7 +10,7 @@ import (
 
 	"hotel-backend/config"
 	"hotel-backend/models"
-	"hotel-backend/utils"
+	"hotel-backend/services"
 
 	"github.com/gin-gonic/gin"
 )
@@ -74,7 +74,7 @@ func CreateConsentLog(c *gin.Context) {
 	var savedImagePath string
 	if payload.FaceImageBase64 != nil && strings.TrimSpace(*payload.FaceImageBase64) != "" {
 		// SaveBase64Image will accept either a data URI ("data:image/png;base64,...") or a raw base64 string
-		if path, err := utils.SaveBase64Image(*payload.FaceImageBase64, "./uploads/faces"); err == nil {
+		if path, err := services.SaveBase64Image(*payload.FaceImageBase64, "faces"); err == nil {
 			savedImagePath = path
 			log.Printf("✅ saved face image: %s", path)
 		} else {

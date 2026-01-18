@@ -1,10 +1,17 @@
 package services
 
 import (
+	"crypto/sha1"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -18,6 +25,10 @@ func resolveUploadsDir() string {
 }
 
 func SaveBase64Image(b64 string, subdir string) (string, error) {
+	if cloudName, apiKey, apiSecret, ok := cloudinaryConfig(); ok {
+		return uploadToCloudinary(cloudName, apiKey, apiSecret, b64, subdir)
+	}
+
 	if idx := strings.Index(b64, "base64,"); idx >= 0 {
 		b64 = b64[idx+7:]
 	}
@@ -42,4 +53,102 @@ func SaveBase64Image(b64 string, subdir string) (string, error) {
 
 	// เก็บลง DB เป็น "faces/xxx.jpg"
 	return filepath.ToSlash(filepath.Join(subdir, filename)), nil
+}
+
+type cloudinaryUploadResponse struct {
+	SecureURL string `json:"secure_url"`
+	URL       string `json:"url"`
+	Error     struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func cloudinaryConfig() (string, string, string, bool) {
+	cloudName := strings.TrimSpace(os.Getenv("CLOUDINARY_CLOUD_NAME"))
+	apiKey := strings.TrimSpace(os.Getenv("CLOUDINARY_API_KEY"))
+	apiSecret := strings.TrimSpace(os.Getenv("CLOUDINARY_API_SECRET"))
+	if cloudName == "" || apiKey == "" || apiSecret == "" {
+		return "", "", "", false
+	}
+	return cloudName, apiKey, apiSecret, true
+}
+
+func uploadToCloudinary(cloudName, apiKey, apiSecret, b64, folder string) (string, error) {
+	payload := strings.TrimSpace(b64)
+	if payload == "" {
+		return "", fmt.Errorf("empty base64 image")
+	}
+	if !strings.Contains(payload, "base64,") {
+		payload = "data:image/jpeg;base64," + payload
+	}
+
+	timestamp := time.Now().Unix()
+	paramsToSign := map[string]string{
+		"timestamp": fmt.Sprintf("%d", timestamp),
+	}
+	if strings.TrimSpace(folder) != "" {
+		paramsToSign["folder"] = strings.TrimSpace(folder)
+	}
+	signature := cloudinarySignature(paramsToSign, apiSecret)
+
+	form := url.Values{}
+	form.Set("file", payload)
+	form.Set("api_key", apiKey)
+	form.Set("timestamp", paramsToSign["timestamp"])
+	form.Set("signature", signature)
+	if v, ok := paramsToSign["folder"]; ok {
+		form.Set("folder", v)
+	}
+
+	uploadURL := fmt.Sprintf("https://api.cloudinary.com/v1_1/%s/image/upload", cloudName)
+	resp, err := http.PostForm(uploadURL, form)
+	if err != nil {
+		return "", fmt.Errorf("cloudinary upload failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("cloudinary read response: %w", err)
+	}
+
+	var parsed cloudinaryUploadResponse
+	_ = json.Unmarshal(body, &parsed)
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if parsed.Error.Message != "" {
+			return "", fmt.Errorf("cloudinary upload error: %s", parsed.Error.Message)
+		}
+		return "", fmt.Errorf("cloudinary upload status %d", resp.StatusCode)
+	}
+
+	if parsed.SecureURL != "" {
+		return parsed.SecureURL, nil
+	}
+	if parsed.URL != "" {
+		return parsed.URL, nil
+	}
+	return "", fmt.Errorf("cloudinary upload: missing url in response")
+}
+
+func cloudinarySignature(params map[string]string, secret string) string {
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var sb strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			sb.WriteString("&")
+		}
+		sb.WriteString(k)
+		sb.WriteString("=")
+		sb.WriteString(params[k])
+	}
+	sb.WriteString(secret)
+
+	sum := sha1.Sum([]byte(sb.String()))
+	return hex.EncodeToString(sum[:])
 }
