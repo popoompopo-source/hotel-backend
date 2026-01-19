@@ -463,14 +463,17 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 	accompanyingGuests := parseAccompanyingGuests([]byte(booking.AccompanyingGuests))
 
 	// --------------------
-	// 6) Already checked-in
+	// 6) Already checked-in (per room)
 	// --------------------
-	if booking.CheckinCompleted || booking.CheckedInAt != nil {
+	if strings.EqualFold(strings.TrimSpace(bi.Status), "COMPLETED") {
 		c.JSON(http.StatusOK, gin.H{
 			"status": "already_checked_in",
 			"data": gin.H{
-				"bookingId":   booking.ID,
-				"checkedInAt": booking.CheckedInAt,
+				"bookingId":        booking.ID,
+				"bookingRoomId":    bi.BookingRoomID,
+				"bookingInfoId":    bi.ID,
+				"bookingInfoStatus": bi.Status,
+				"checkedInAt":      booking.CheckedInAt,
 				"stay": gin.H{
 					"from":   booking.CheckInDate,
 					"to":     booking.CheckOutDate,
@@ -504,6 +507,7 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 			"bookingInfoId":  bi.ID,
 			"bookingId":      bi.BookingID,
 			"bookingRoomId":  bi.BookingRoomID,
+			"bookingInfoStatus": bi.Status,
 			"guestEmail":     bi.GuestEmail,
 			"guestLastName":  bi.GuestLastName,
 			"tokenExpires":   bi.ExpiresAt,
