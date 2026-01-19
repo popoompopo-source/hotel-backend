@@ -28,6 +28,13 @@ type RoomInfo struct {
 	Type   string // e.g. "Deluxe King"
 }
 
+// CheckinRoomLink represents a per-room check-in link + code for emails.
+type CheckinRoomLink struct {
+	Room             RoomInfo
+	CheckinLink      string
+	ConfirmationCode string
+}
+
 //
 // ===========================================================
 //  ENV UTILITIES
@@ -140,6 +147,18 @@ func AppendBookingIDParam(link string, bookingID uint) string {
 		sep = "&"
 	}
 	return fmt.Sprintf("%s%sbookingId=%d", link, sep, bookingID)
+}
+
+// AppendBookingRoomIDParam appends bookingRoomId query param to a check-in link.
+func AppendBookingRoomIDParam(link string, bookingRoomID uint) string {
+	if bookingRoomID == 0 {
+		return link
+	}
+	sep := "?"
+	if strings.Contains(link, "?") {
+		sep = "&"
+	}
+	return fmt.Sprintf("%s%sbookingRoomId=%d", link, sep, bookingRoomID)
 }
 
 //
@@ -305,6 +324,164 @@ body { background:#f5f7fb; font-family:Arial, Helvetica, sans-serif; color:#222;
 
 	log.Printf("📨 Email sent to %s (Confirmation Code: %s)", recipientEmail, confirmationCode)
 	return nil
+}
+
+// SendCheckInLinksEmailMulti sends a single email containing per-room check-in links + codes.
+func SendCheckInLinksEmailMulti(
+	recipientEmail,
+	bookingRef,
+	guestName string,
+	rooms []CheckinRoomLink,
+	checkInDate,
+	checkOutDate string,
+) error {
+
+	fromName := strings.TrimSpace(os.Getenv("SMTP_FROM_NAME"))
+	if fromName == "" {
+		fromName = strings.TrimSpace(os.Getenv("RESEND_FROM_NAME"))
+	}
+	if fromName == "" {
+		fromName = "Hotel"
+	}
+
+	safe := func(s string) string {
+		return strings.ReplaceAll(strings.TrimSpace(s), "\r\n", " ")
+	}
+
+	guestName = safe(guestName)
+	bookingRef = safe(bookingRef)
+	checkInDate = safe(checkInDate)
+	checkOutDate = safe(checkOutDate)
+
+	roomsText := roomsLinksText(rooms)
+	roomsHTML := roomsLinksHTML(rooms)
+
+	subject := fmt.Sprintf("Booking Confirmation and Pre-Check-in — %s", bookingRef)
+
+	plainBody := fmt.Sprintf(
+		"Dear %s,\n\n"+
+			"Thank you for booking with us! Here are your booking details:\n\n"+
+			"Booking Reference: %s\n"+
+			"Rooms:\n%s\n"+
+			"Check-In: %s\n"+
+			"Check-Out: %s\n\n"+
+			"If you have any questions, feel free to contact us.\n\n"+
+			"Best regards,\n%s",
+		guestName,
+		bookingRef,
+		roomsText,
+		checkInDate,
+		checkOutDate,
+		fromName,
+	)
+
+	htmlBody := fmt.Sprintf(`<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Pre Check-in</title>
+<style>
+body { background:#f5f7fb; font-family:Arial, Helvetica, sans-serif; color:#222; }
+.container { max-width:700px; margin:20px auto; }
+.card { background:#fff; border:1px solid #e6eef6; padding:24px; border-radius:8px; }
+.label { font-weight:700; width:160px; display:inline-block; vertical-align:top; }
+.room-list { margin:12px 0 18px 0; padding-left:0; }
+.room-item { margin:10px 0; padding:10px 12px; border:1px solid #e6eef6; border-radius:6px; }
+.room-item a { color:#0b74ff; text-decoration:none; }
+.room-code { font-weight:700; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <h2>Booking Confirmation & Pre-Check-in</h2>
+    <p>Dear %s,</p>
+    <p>Thank you for choosing our hotel. Below are your booking details:</p>
+
+    <p><span class="label">Booking Reference:</span> %s</p>
+    <p><span class="label">Check-In:</span> %s</p>
+    <p><span class="label">Check-Out:</span> %s</p>
+
+    <div class="room-list">%s</div>
+    <p>If you have any questions, feel free to contact us.</p>
+    <p>Best regards,<br>%s</p>
+  </div>
+</div>
+</body>
+</html>`,
+		guestName,
+		bookingRef,
+		checkInDate,
+		checkOutDate,
+		roomsHTML,
+		fromName,
+	)
+
+	if err := sendResendEmail([]string{recipientEmail}, subject, htmlBody, plainBody, "", fromName); err != nil {
+		log.Printf("❌ Failed to send email to %s: %v", recipientEmail, err)
+		return err
+	}
+
+	log.Printf("📨 Email sent to %s (multi-room confirmation)", recipientEmail)
+	return nil
+}
+
+func roomsLinksText(rooms []CheckinRoomLink) string {
+	if len(rooms) == 0 {
+		return "N/A"
+	}
+	var b strings.Builder
+	for _, r := range rooms {
+		num := strings.TrimSpace(r.Room.Number)
+		typ := strings.TrimSpace(r.Room.Type)
+		code := strings.TrimSpace(r.ConfirmationCode)
+		link := strings.TrimSpace(r.CheckinLink)
+		if !(strings.HasPrefix(link, "http://") || strings.HasPrefix(link, "https://")) {
+			link = "https://" + strings.TrimLeft(link, "/")
+		}
+		if typ != "" {
+			b.WriteString(fmt.Sprintf(" - %s (%s)\n", num, typ))
+		} else {
+			b.WriteString(fmt.Sprintf(" - %s\n", num))
+		}
+		if code != "" {
+			b.WriteString(fmt.Sprintf("   Confirmation Code: %s\n", code))
+		}
+		if link != "" {
+			b.WriteString(fmt.Sprintf("   Link: %s\n", link))
+		}
+	}
+	return b.String()
+}
+
+func roomsLinksHTML(rooms []CheckinRoomLink) string {
+	if len(rooms) == 0 {
+		return "<em>N/A</em>"
+	}
+	var b strings.Builder
+	for _, r := range rooms {
+		num := strings.TrimSpace(r.Room.Number)
+		typ := strings.TrimSpace(r.Room.Type)
+		code := strings.TrimSpace(r.ConfirmationCode)
+		link := strings.TrimSpace(r.CheckinLink)
+		if !(strings.HasPrefix(link, "http://") || strings.HasPrefix(link, "https://")) {
+			link = "https://" + strings.TrimLeft(link, "/")
+		}
+		title := htmlEscape(num)
+		if typ != "" {
+			title = fmt.Sprintf("%s (%s)", htmlEscape(num), htmlEscape(typ))
+		}
+		b.WriteString("<div class=\"room-item\">")
+		b.WriteString(fmt.Sprintf("<div><strong>%s</strong></div>", title))
+		if code != "" {
+			b.WriteString(fmt.Sprintf("<div class=\"room-code\">Confirmation Code: %s</div>", htmlEscape(code)))
+		}
+		if link != "" {
+			b.WriteString(fmt.Sprintf("<div><a href=\"%s\" target=\"_blank\">Open check-in link</a></div>", htmlEscape(link)))
+		}
+		b.WriteString("</div>")
+	}
+	return b.String()
 }
 
 // helper: produce plain text list for rooms

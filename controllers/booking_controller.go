@@ -175,9 +175,13 @@ func (ctrl *BookingController) InitiateCheckIn(c *gin.Context) {
 		return
 	}
 
-	bookingInfo, err := ctrl.BookingSvc.InitiateCheckInProcess(payload.BookingID)
+	bookingInfos, err := ctrl.BookingSvc.InitiateCheckInProcess(payload.BookingID)
 	if err != nil {
 		log.Printf("InitiateCheckIn error for booking %d: %v", payload.BookingID, err)
+		var first models.BookingInfo
+		if len(bookingInfos) > 0 {
+			first = bookingInfos[0]
+		}
 
 		switch {
 		case strings.Contains(err.Error(), "booking_not_found"):
@@ -202,13 +206,15 @@ func (ctrl *BookingController) InitiateCheckIn(c *gin.Context) {
 			return
 
 		case strings.Contains(err.Error(), "email_send_failed"):
-			// bookingInfo created but email sending failed -> return 206 with token & checkin_code
+			// bookingInfos created but email sending failed -> return 206 with token & checkin_code
 			c.JSON(http.StatusPartialContent, gin.H{
 				"status": "warning",
 				"data": gin.H{
-					"id":           bookingInfo.ID,
-					"token":        bookingInfo.Token,
-					"checkin_code": bookingInfo.CheckinCode,
+					"id":            first.ID,
+					"token":         first.Token,
+					"checkin_code":  first.CheckinCode,
+					"bookingRoomId": first.BookingRoomID,
+					"items":         bookingInfos,
 				},
 				"error": gin.H{
 					"code":    "error.emailSendFailed",
@@ -230,12 +236,19 @@ func (ctrl *BookingController) InitiateCheckIn(c *gin.Context) {
 		}
 	}
 
+	var first models.BookingInfo
+	if len(bookingInfos) > 0 {
+		first = bookingInfos[0]
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"status": "success",
 		"data": gin.H{
-			"id":           bookingInfo.ID,
-			"token":        bookingInfo.Token,
-			"checkin_code": bookingInfo.CheckinCode,
+			"id":            first.ID,
+			"token":         first.Token,
+			"checkin_code":  first.CheckinCode,
+			"bookingRoomId": first.BookingRoomID,
+			"items":         bookingInfos,
 		},
 	})
 }
@@ -280,6 +293,7 @@ func (ctrl *BookingController) ValidateCheckinCode(c *gin.Context) {
 		"data": gin.H{
 			"token":         bi.Token,
 			"bookingInfoId": bi.ID,
+			"bookingRoomId": bi.BookingRoomID,
 		},
 	})
 }
@@ -344,6 +358,21 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 		return
 	}
 
+	bookingRoomIdStr := strings.TrimSpace(c.Query("bookingRoomId"))
+	if bookingRoomIdStr != "" {
+		if parsed, err := strconv.ParseUint(bookingRoomIdStr, 10, 64); err == nil {
+			if bi.BookingRoomID == nil || *bi.BookingRoomID != uint(parsed) {
+				c.JSON(http.StatusUnauthorized, gin.H{
+					"error": gin.H{
+						"code":    "error.invalidOrExpiredToken",
+						"message": "ลิงก์ยืนยันไม่ถูกต้องหรือหมดอายุ",
+					},
+				})
+				return
+			}
+		}
+	}
+
 	// --------------------
 	// 3) Load Booking
 	// --------------------
@@ -390,6 +419,9 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 	// --------------------
 	rooms := make([]map[string]interface{}, 0, len(booking.Rooms))
 	for _, br := range booking.Rooms {
+		if bi.BookingRoomID != nil && br.ID != *bi.BookingRoomID {
+			continue
+		}
 		roomNumber := ""
 		roomType := ""
 		accessCode := ""
@@ -420,7 +452,7 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 		}
 
 		rooms = append(rooms, map[string]interface{}{
-			"bookingInfoId": br.ID,
+			"bookingRoomId": br.ID,
 			"roomNumber":    roomNumber,
 			"roomType":      roomType,
 			"accessCode":    accessCode,
@@ -471,6 +503,7 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 		"data": gin.H{
 			"bookingInfoId":  bi.ID,
 			"bookingId":      bi.BookingID,
+			"bookingRoomId":  bi.BookingRoomID,
 			"guestEmail":     bi.GuestEmail,
 			"guestLastName":  bi.GuestLastName,
 			"tokenExpires":   bi.ExpiresAt,

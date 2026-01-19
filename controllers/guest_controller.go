@@ -394,10 +394,12 @@ func (c *GuestController) CreateGuest(ctx *gin.Context) {
 		})
 		return
 	}
+	bookingRoomID, _ := getUintPtr("bookingRoomId", "booking_room_id")
 
 	// ---------------- map payload -> model ----------------
 	var g models.Guest
 	g.BookingID = bookingID
+	g.BookingRoomID = bookingRoomID
 
 	// full name
 	fullName := getString("fullName", "full_name", "name")

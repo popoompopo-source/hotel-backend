@@ -193,4 +193,3 @@ func SetupRouter(
 
 	return r
 }
-

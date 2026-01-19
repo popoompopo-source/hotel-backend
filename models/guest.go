@@ -13,7 +13,8 @@ type Guest struct {
     UpdatedAt time.Time `json:"updatedAt"`
     DeletedAt gorm.DeletedAt `gorm:"index" json:"deletedAt"`
 
-    BookingID *uint `gorm:"index;column:booking_id" json:"booking_id"`
+    BookingID     *uint `gorm:"index;column:booking_id" json:"booking_id"`
+    BookingRoomID *uint `gorm:"index;column:booking_room_id" json:"booking_room_id,omitempty"`
 
     // 🔹 โหลด Booking พร้อม Room ได้
     Booking Booking `gorm:"foreignKey:BookingID" json:"-"`

@@ -10,6 +10,7 @@ type BookingInfo struct {
 	gorm.Model
 
 	BookingID     uint       `gorm:"index" json:"bookingId"`
+	BookingRoomID *uint      `gorm:"index;column:booking_room_id" json:"bookingRoomId,omitempty"`
 	Token         string     `gorm:"uniqueIndex;size:128" json:"token"`
 	CheckinCode   string     `gorm:"uniqueIndex;size:16" json:"checkinCode"`
 	Status        string     `gorm:"default:INITIATED" json:"status"`

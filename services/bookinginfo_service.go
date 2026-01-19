@@ -107,20 +107,20 @@ func (s *BookingInfoService) ExtendExpiry(bookingInfoId uint, minutes int) (*tim
 	return &newExpiry, nil
 }
 
-// InitiateCheckIn creates a BookingInfo record and sends a check-in email.
+// InitiateCheckIn creates BookingInfo records per room and sends a check-in email.
 // Enhanced: if an active BookingInfo already exists, return it with error "checkin_already_initiated".
-func (s *BookingInfoService) InitiateCheckIn(bookingID uint) (models.BookingInfo, error) {
+func (s *BookingInfoService) InitiateCheckIn(bookingID uint) ([]models.BookingInfo, error) {
 	var booking models.Booking
-	if err := s.DB.Preload("Customer").First(&booking, bookingID).Error; err != nil {
+	if err := s.DB.Preload("Customer").Preload("Rooms.Room").Preload("Room").First(&booking, bookingID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return models.BookingInfo{}, errors.New("booking_not_found")
+			return nil, errors.New("booking_not_found")
 		}
-		return models.BookingInfo{}, err
+		return nil, err
 	}
 
 	// If booking already checked in
 	if strings.EqualFold(booking.Status, "Checked-In") || strings.EqualFold(booking.Status, "CHECKED-IN") {
-		return models.BookingInfo{}, errors.New("already_checked_in")
+		return nil, errors.New("already_checked_in")
 	}
 
 	// Look for existing active BookingInfo (not deleted and not expired)
@@ -133,61 +133,120 @@ func (s *BookingInfoService) InitiateCheckIn(bookingID uint) (models.BookingInfo
 		First(&existing).Error
 	if err == nil {
 		// found existing active session
-		return existing, errors.New("checkin_already_initiated")
+		return []models.BookingInfo{existing}, errors.New("checkin_already_initiated")
 	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return models.BookingInfo{}, err
+		return nil, err
 	}
 
-	// create new BookingInfo
-	token, err := utils.GenerateSecureToken(32)
-	if err != nil {
-		return models.BookingInfo{}, err
+	type roomEntry struct {
+		bookingRoomID *uint
+		roomInfo      utils.RoomInfo
 	}
-	checkinCode, err := utils.GenerateCheckinCode(8)
-	if err != nil {
-		return models.BookingInfo{}, err
+	roomEntries := []roomEntry{}
+	if len(booking.Rooms) > 0 {
+		for _, br := range booking.Rooms {
+			num := ""
+			typ := ""
+			if br.Room.ID != 0 {
+				num = strings.TrimSpace(br.Room.RoomCode)
+				if num == "" {
+					num = strings.TrimSpace(br.Room.RoomNumber)
+				}
+				typ = strings.TrimSpace(br.Room.Type)
+			}
+			brID := br.ID
+			roomEntries = append(roomEntries, roomEntry{
+				bookingRoomID: &brID,
+				roomInfo:      utils.RoomInfo{Number: num, Type: typ},
+			})
+		}
+	} else if booking.Room.ID != 0 {
+		num := strings.TrimSpace(booking.Room.RoomCode)
+		if num == "" {
+			num = strings.TrimSpace(booking.Room.RoomNumber)
+		}
+		roomEntries = append(roomEntries, roomEntry{
+			bookingRoomID: nil,
+			roomInfo:      utils.RoomInfo{Number: num, Type: strings.TrimSpace(booking.Room.Type)},
+		})
 	}
 
-	bookingInfo := models.BookingInfo{
-		BookingID:     bookingID,
-		Token:         token,
-		CheckinCode:   checkinCode,
-		Status:        "INITIATED",
-		GuestEmail:    booking.Customer.Email,
-		GuestLastName: booking.Customer.FullName,
+	createdInfos := make([]models.BookingInfo, 0, len(roomEntries))
+	emailRooms := make([]utils.CheckinRoomLink, 0, len(roomEntries))
+
+	for _, entry := range roomEntries {
+		token, genErr := utils.GenerateSecureToken(32)
+		if genErr != nil {
+			return nil, genErr
+		}
+		rawCode, cErr := utils.GenerateCheckinCode(8)
+		if cErr != nil {
+			return nil, cErr
+		}
+		formatted, fErr := utils.GenerateFormattedCheckinCode(rawCode)
+		if fErr != nil {
+			return nil, fErr
+		}
+
+		var expiresAt *time.Time
+		var codeExpires *time.Time
+		if strings.ToLower(utils.EnvOrDefault("CHECKIN_CODE_NEVER_EXPIRE", "false")) != "true" {
+			t := time.Now().UTC().Add(7 * 24 * time.Hour)
+			codeExpires = &t
+		}
+
+		bookingInfo := models.BookingInfo{
+			BookingID:     bookingID,
+			BookingRoomID: entry.bookingRoomID,
+			Token:         token,
+			CheckinCode:   formatted,
+			Status:        "INITIATED",
+			EmailStatus:   "PENDING",
+			ExpiresAt:     expiresAt,
+			CodeExpiresAt: codeExpires,
+			GuestEmail:    booking.Customer.Email,
+			GuestLastName: booking.Customer.FullName,
+		}
+
+		if err := s.DB.Create(&bookingInfo).Error; err != nil {
+			return nil, err
+		}
+
+		createdInfos = append(createdInfos, bookingInfo)
+
+		frontendURL := utils.EnvOrDefault("FRONTEND_URL", "http://localhost:3000")
+		checkinLink := utils.BuildCheckinLink(frontendURL, token, true)
+		if bookingInfo.BookingRoomID != nil {
+			checkinLink = utils.AppendBookingRoomIDParam(checkinLink, *bookingInfo.BookingRoomID)
+		}
+
+		emailRooms = append(emailRooms, utils.CheckinRoomLink{
+			Room:             entry.roomInfo,
+			CheckinLink:      checkinLink,
+			ConfirmationCode: bookingInfo.CheckinCode,
+		})
 	}
 
-	if err := s.DB.Create(&bookingInfo).Error; err != nil {
-		return models.BookingInfo{}, err
-	}
-
-	// Build checkin link and send email (best-effort)
-	frontendURL := utils.EnvOrDefault("FRONTEND_URL", "http://localhost:3000")
-	bookingRef := booking.ReferenceCode
-	guestEmail := booking.Customer.Email
-	guestLastName := booking.Customer.FullName
 	checkInStr := ""
 	checkOutStr := ""
-	checkinLink := utils.BuildCheckinLink(frontendURL, token, true)
-	checkinLink = utils.AppendBookingIDParam(checkinLink, bookingID)
 
-	err = utils.SendCheckInLinkEmail(
-		guestEmail,
-		bookingRef,
-		checkinLink,
-		guestLastName,
-		[]utils.RoomInfo{},
+	if err := utils.SendCheckInLinksEmailMulti(
+		booking.Customer.Email,
+		booking.ReferenceCode,
+		booking.Customer.FullName,
+		emailRooms,
 		checkInStr,
 		checkOutStr,
-		bookingInfo.CheckinCode,
-	)
-	if err != nil {
-		_ = s.DB.Model(&bookingInfo).Update("email_status", "FAILED").Error
-		// return partial success with bookingInfo and sentinel error
-		return bookingInfo, errors.New("email_send_failed")
+	); err != nil {
+		for _, info := range createdInfos {
+			_ = s.DB.Model(&models.BookingInfo{}).Where("id = ?", info.ID).Update("email_status", "FAILED").Error
+		}
+		return createdInfos, errors.New("email_send_failed")
 	}
 
-	_ = s.DB.Model(&bookingInfo).Update("email_status", "SENT").Error
-	return bookingInfo, nil
+	for _, info := range createdInfos {
+		_ = s.DB.Model(&models.BookingInfo{}).Where("id = ?", info.ID).Update("email_status", "SENT").Error
+	}
+	return createdInfos, nil
 }

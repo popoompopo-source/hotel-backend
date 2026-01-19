@@ -161,6 +161,7 @@ func (ctrl *BookingInfoController) ValidateCheckinCode(c *gin.Context) {
 		"status":        "ok",
 		"bookingInfoId": bi.ID,
 		"bookingId":     bi.BookingID,
+		"bookingRoomId": bi.BookingRoomID,
 		"checkinCode":   bi.CheckinCode,
 		"token":         bi.Token,
 	})
@@ -213,6 +214,9 @@ func (ctrl *BookingInfoController) ResendCheckinCode(c *gin.Context) {
 		// build checkin link
 		link := utils.BuildCheckinLink(utils.EnvOrDefault("FRONTEND_URL", "http://localhost:3000"), b.Token, true)
 		link = utils.AppendBookingIDParam(link, b.BookingID)
+		if b.BookingRoomID != nil {
+			link = utils.AppendBookingRoomIDParam(link, *b.BookingRoomID)
+		}
 
 		// Use helper to gather rooms & send email (silently ignore error)
 		if err := ctrl.sendCheckInEmail(
@@ -249,9 +253,13 @@ func (ctrl *BookingInfoController) InitiateCheckIn(c *gin.Context) {
 	}
 
 	// Call service to initiate check-in
-	bookingInfo, err := ctrl.InfoSvc.InitiateCheckIn(req.BookingID)
+	bookingInfos, err := ctrl.InfoSvc.InitiateCheckIn(req.BookingID)
 	if err != nil {
 		log.Printf("InitiateCheckIn error: %v", err)
+		var first models.BookingInfo
+		if len(bookingInfos) > 0 {
+			first = bookingInfos[0]
+		}
 		switch {
 		case strings.Contains(err.Error(), "booking_not_found"):
 			c.JSON(http.StatusNotFound, gin.H{"error": "booking not found"})
@@ -261,9 +269,11 @@ func (ctrl *BookingInfoController) InitiateCheckIn(c *gin.Context) {
 			c.JSON(http.StatusPartialContent, gin.H{
 				"status": "warning",
 				"data": gin.H{
-					"id":           bookingInfo.ID,
-					"token":        bookingInfo.Token,
-					"checkin_code": bookingInfo.CheckinCode,
+					"id":            first.ID,
+					"token":         first.Token,
+					"checkin_code":  first.CheckinCode,
+					"bookingRoomId": first.BookingRoomID,
+					"items":         bookingInfos,
 				},
 				"error": "email send failed",
 			})
@@ -273,12 +283,19 @@ func (ctrl *BookingInfoController) InitiateCheckIn(c *gin.Context) {
 		return
 	}
 
+	var first models.BookingInfo
+	if len(bookingInfos) > 0 {
+		first = bookingInfos[0]
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"status": "success",
 		"data": gin.H{
-			"id":           bookingInfo.ID,
-			"token":        bookingInfo.Token,
-			"checkin_code": bookingInfo.CheckinCode,
+			"id":            first.ID,
+			"token":         first.Token,
+			"checkin_code":  first.CheckinCode,
+			"bookingRoomId": first.BookingRoomID,
+			"items":         bookingInfos,
 		},
 	})
 }
