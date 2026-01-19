@@ -143,11 +143,14 @@ func (s *GuestService) Update(guest *models.Guest) error {
 	return err
 }
 // ----------------------------------------------------
-// 🚫 DELETE — ไม่อนุญาตให้ลบ Guest
+// DELETE (soft delete)
 // ----------------------------------------------------
 func (s *GuestService) Delete(id uint) error {
-	log.Printf("⚠️ GuestService.Delete blocked id=%d", id)
-	return nil
+	log.Printf("➡️ GuestService.Delete id=%d", id)
+	if id == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return s.DB.Delete(&models.Guest{}, id).Error
 }
 
 // ----------------------------------------------------

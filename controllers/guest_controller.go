@@ -489,9 +489,35 @@ func (c *GuestController) CreateGuest(ctx *gin.Context) {
 // --- Delete Guest ---
 // ----------------------------------------------------------------------
 func (c *GuestController) DeleteGuest(ctx *gin.Context) {
-	ctx.JSON(http.StatusForbidden, gin.H{
-		"status":  "error",
-		"message": "guest deletion is disabled",
+	idStr := strings.TrimSpace(ctx.Param("id"))
+	if idStr == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{
+			"status":  "error",
+			"message": "invalid guest id",
+		})
+		return
+	}
+
+	id64, err := strconv.ParseUint(idStr, 10, 64)
+	if err != nil || id64 == 0 {
+		ctx.JSON(http.StatusBadRequest, gin.H{
+			"status":  "error",
+			"message": "invalid guest id",
+		})
+		return
+	}
+
+	if err := c.GuestSvc.Delete(uint(id64)); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": err.Error(),
+		})
+		return
+	}
+
+	ctx.JSON(http.StatusOK, gin.H{
+		"status":  "success",
+		"message": "guest deleted",
 	})
 }
 
