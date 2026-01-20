@@ -104,6 +104,7 @@ func SetupRouter(
 
 			// ? เพิ่มบรรทัดนี้ (ต้องมี)
 			bookings.GET("/:id", bc.GetBookingDetails)
+			bookings.GET("/:id/booking-infos", bc.GetBookingInfosByBookingID)
 
 			bookings.DELETE("/:id", bc.DeleteBooking)
 			bookings.POST("/:id/checkout", bc.CheckoutBooking)

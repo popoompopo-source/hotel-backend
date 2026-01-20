@@ -811,6 +811,47 @@ func (ctrl *BookingController) GetBookingDetails(c *gin.Context) {
 }
 
 // ---------------------------
+// 5.5) Booking Infos by Booking ID
+// ---------------------------
+func (ctrl *BookingController) GetBookingInfosByBookingID(c *gin.Context) {
+	idStr := c.Param("id")
+	if idStr == "" {
+		respondErrorMissingBookingID(c)
+		return
+	}
+
+	bookingID, err := strconv.ParseUint(idStr, 10, 64)
+	if err != nil || bookingID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": gin.H{
+				"code":    "error.invalidBookingId",
+				"message": "bookingId ไม่ถูกต้อง",
+			},
+		})
+		return
+	}
+
+	var list []models.BookingInfo
+	if err := ctrl.BookingSvc.DB.
+		Where("booking_id = ? AND deleted_at IS NULL", uint(bookingID)).
+		Order("id ASC").
+		Find(&list).Error; err != nil {
+		log.Printf("GetBookingInfosByBookingID error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": gin.H{
+				"code":    "error.fetchBookingInfosFailed",
+				"message": "ไม่สามารถดึงข้อมูล booking infos ได้",
+			},
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"data": list,
+	})
+}
+
+// ---------------------------
 // Helper: detect MySQL FK error
 // ---------------------------
 func isForeignKeyError(err error) bool {
