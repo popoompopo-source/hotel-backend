@@ -101,7 +101,7 @@ func (ctrl *BookingInfoController) ValidateCheckinCode(c *gin.Context) {
 	}
 
 	norm := utils.NormalizeCheckinCode(codeRaw)
-	if len(norm) != 8 {
+	if len(norm) != 12 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid checkin code format"})
 		return
 	}
@@ -186,7 +186,7 @@ func (ctrl *BookingInfoController) ResendCheckinCode(c *gin.Context) {
 		bi, err = ctrl.InfoSvc.GetByID(req.BookingInfoId)
 	} else if strings.TrimSpace(req.CheckinCode) != "" {
 		norm := utils.NormalizeCheckinCode(req.CheckinCode)
-		if len(norm) != 8 {
+		if len(norm) != 12 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid checkin code format"})
 			return
 		}

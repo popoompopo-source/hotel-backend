@@ -180,7 +180,7 @@ func (s *BookingInfoService) InitiateCheckIn(bookingID uint) ([]models.BookingIn
 		if genErr != nil {
 			return nil, genErr
 		}
-		rawCode, cErr := utils.GenerateCheckinCode(8)
+		rawCode, cErr := utils.GenerateCheckinCode(12)
 		if cErr != nil {
 			return nil, cErr
 		}

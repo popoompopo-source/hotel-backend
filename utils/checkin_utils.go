@@ -56,7 +56,8 @@ func EnvOrDefault(key, def string) string {
 // ===========================================================
 //
 
-const checkinCharset = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+const checkinLetterCharset = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const checkinDigitCharset = "0123456789"
 
 // GenerateSecureToken สร้าง token แบบ hex (length = bytes)
 func GenerateSecureToken(length int) (string, error) {
@@ -70,32 +71,42 @@ func GenerateSecureToken(length int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// GenerateCheckinCode (A-Z0-9) เช่น "AB4D93KF"
+// GenerateCheckinCode: 1 letter + 11 digits เช่น "A12345678901"
 // เวอร์ชันนี้ใช้ crypto/rand + rand.Int (math/big) เพื่อลด modulo bias
 func GenerateCheckinCode(n int) (string, error) {
 	if n <= 0 {
 		return "", errors.New("invalid length")
 	}
 	var sb strings.Builder
-	alphaLen := big.NewInt(int64(len(checkinCharset)))
-	for i := 0; i < n; i++ {
-		num, err := rand.Int(rand.Reader, alphaLen)
+	letterLen := big.NewInt(int64(len(checkinLetterCharset)))
+	digitLen := big.NewInt(int64(len(checkinDigitCharset)))
+
+	// first char must be a letter
+	num, err := rand.Int(rand.Reader, letterLen)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteByte(checkinLetterCharset[num.Int64()])
+
+	// remaining 11 chars are digits
+	for i := 0; i < 11; i++ {
+		num, err = rand.Int(rand.Reader, digitLen)
 		if err != nil {
 			return "", err
 		}
-		sb.WriteByte(checkinCharset[num.Int64()])
+		sb.WriteByte(checkinDigitCharset[num.Int64()])
 	}
 	return sb.String(), nil
 }
 
-// GenerateFormattedCheckinCode → "XXXX-XXXX"
+// GenerateFormattedCheckinCode → "A123-4567-8901"
 func GenerateFormattedCheckinCode(raw string) (string, error) {
 	raw = strings.ToUpper(strings.TrimSpace(raw))
 	raw = strings.ReplaceAll(raw, "-", "")
-	if len(raw) != 8 {
-		return "", errors.New("raw must be length 8")
+	if len(raw) != 12 {
+		return "", errors.New("raw must be length 12")
 	}
-	return raw[:4] + "-" + raw[4:], nil
+	return raw[:4] + "-" + raw[4:8] + "-" + raw[8:], nil
 }
 
 // PtrTime returns pointer to time.Time
@@ -114,14 +125,14 @@ func NormalizeCheckinCode(code string) string {
 	return re.ReplaceAllString(s, "")
 }
 
-// Validate format: "ABCDEFGH" or "ABCD-EFGH"
+// Validate format: "A12345678901" or "A123-4567-8901"
 func IsValidCheckinCodeFormat(code string) bool {
 	if code == "" {
 		return false
 	}
 	c := strings.TrimSpace(code)
-	match1, _ := regexp.MatchString(`^[A-Za-z0-9]{8}$`, c)
-	match2, _ := regexp.MatchString(`^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$`, c)
+	match1, _ := regexp.MatchString(`^[A-Za-z][0-9]{11}$`, c)
+	match2, _ := regexp.MatchString(`^[A-Za-z][0-9]{3}-[0-9]{4}-[0-9]{4}$`, c)
 	return match1 || match2
 }
 

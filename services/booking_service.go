@@ -171,7 +171,7 @@ func (s *BookingService) InitiateCheckInProcess(bookingID uint) ([]models.Bookin
 			if gErr != nil {
 				return nil, fmt.Errorf("failed to generate token: %w", gErr)
 			}
-			rawCode, cErr := utils.GenerateCheckinCode(8)
+		rawCode, cErr := utils.GenerateCheckinCode(12)
 			if cErr != nil {
 				return nil, fmt.Errorf("failed to generate checkin code: %w", cErr)
 			}
@@ -268,10 +268,10 @@ func (s *BookingService) ValidateCheckinCodeByBooking(code string, query string)
 	now := time.Now().UTC()
 
 	norm := utils.NormalizeCheckinCode(code)
-	if len(norm) != 8 {
+	if len(norm) != 12 {
 		return bi, errors.New("invalid_or_expired_code")
 	}
-	formatted := strings.ToUpper(norm[:4] + "-" + norm[4:])
+	formatted := strings.ToUpper(norm[:4] + "-" + norm[4:8] + "-" + norm[8:])
 
 	qLower := strings.ToLower(strings.TrimSpace(query))
 	if qLower == "" {
@@ -699,7 +699,7 @@ func (s *BookingService) CreateBookingMultiple(
 			if genErr != nil {
 				return resultBooking, fmt.Errorf("email_send_failed: failed to generate token: %w", genErr)
 			}
-			raw, gErr := utils.GenerateCheckinCode(8)
+		raw, gErr := utils.GenerateCheckinCode(12)
 			if gErr != nil {
 				return resultBooking, fmt.Errorf("email_send_failed: failed to generate code: %w", gErr)
 			}
