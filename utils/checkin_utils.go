@@ -99,14 +99,14 @@ func GenerateCheckinCode(n int) (string, error) {
 	return sb.String(), nil
 }
 
-// GenerateFormattedCheckinCode → "A123-4567-8901"
+// GenerateFormattedCheckinCode → "A12345678901"
 func GenerateFormattedCheckinCode(raw string) (string, error) {
 	raw = strings.ToUpper(strings.TrimSpace(raw))
 	raw = strings.ReplaceAll(raw, "-", "")
 	if len(raw) != 12 {
 		return "", errors.New("raw must be length 12")
 	}
-	return raw[:4] + "-" + raw[4:8] + "-" + raw[8:], nil
+	return raw, nil
 }
 
 // PtrTime returns pointer to time.Time
@@ -125,15 +125,14 @@ func NormalizeCheckinCode(code string) string {
 	return re.ReplaceAllString(s, "")
 }
 
-// Validate format: "A12345678901" or "A123-4567-8901"
+// Validate format: "A12345678901"
 func IsValidCheckinCodeFormat(code string) bool {
 	if code == "" {
 		return false
 	}
 	c := strings.TrimSpace(code)
 	match1, _ := regexp.MatchString(`^[A-Za-z][0-9]{11}$`, c)
-	match2, _ := regexp.MatchString(`^[A-Za-z][0-9]{3}-[0-9]{4}-[0-9]{4}$`, c)
-	return match1 || match2
+	return match1
 }
 
 // Build frontend link by token

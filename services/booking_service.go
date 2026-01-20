@@ -271,7 +271,7 @@ func (s *BookingService) ValidateCheckinCodeByBooking(code string, query string)
 	if len(norm) != 12 {
 		return bi, errors.New("invalid_or_expired_code")
 	}
-	formatted := strings.ToUpper(norm[:4] + "-" + norm[4:8] + "-" + norm[8:])
+	formatted := strings.ToUpper(norm)
 
 	qLower := strings.ToLower(strings.TrimSpace(query))
 	if qLower == "" {
@@ -283,7 +283,7 @@ func (s *BookingService) ValidateCheckinCodeByBooking(code string, query string)
 		Select("booking_infos.*").
 		Joins("JOIN bookings ON bookings.id = booking_infos.booking_id").
 		Joins("JOIN customers ON customers.id = bookings.customer_id").
-		Where("(booking_infos.checkin_code = ? OR booking_infos.checkin_code = ?)", formatted, strings.ToUpper(code)).
+		Where("(REPLACE(booking_infos.checkin_code, '-', '') = ? OR booking_infos.checkin_code = ?)", formatted, strings.ToUpper(code)).
 		Where("( (LOWER(customers.full_name) LIKE ?) OR (LOWER(bookings.reference_code) = ?) )", "%"+qLower+"%", qLower).
 		Where("(booking_infos.code_expires_at IS NULL OR booking_infos.code_expires_at > ?)", now).
 		First(&bi).Error
