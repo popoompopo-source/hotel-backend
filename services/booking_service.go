@@ -827,6 +827,80 @@ func (s *BookingService) CheckoutBooking(bookingID uint) error {
 	})
 }
 
+// CheckoutBookingRoom: เช็คเอ้าท์เฉพาะห้อง (booking_room_id)
+// - อัปเดต booking_room เป็น Checked-Out
+// - ทำให้ token ต่อห้องหมดอายุทันที
+// - เปลี่ยนสถานะห้องเป็น Cleaning
+// - ถ้าทุกห้องเช็คเอ้าท์แล้ว ค่อยปิดทั้ง booking
+func (s *BookingService) CheckoutBookingRoom(bookingID uint, bookingRoomID uint) error {
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		var br models.BookingRoom
+		if err := tx.Preload("Room").
+			Where("id = ? AND booking_id = ?", bookingRoomID, bookingID).
+			First(&br).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("booking_room_not_found")
+			}
+			return err
+		}
+
+		var booking models.Booking
+		if err := tx.
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&booking, bookingID).Error; err != nil {
+			return err
+		}
+
+		if !strings.EqualFold(strings.TrimSpace(booking.Status), "Checked-In") {
+			return fmt.Errorf("not_checked_in")
+		}
+
+		now := time.Now().UTC()
+
+		if err := tx.Model(&br).
+			Updates(map[string]interface{}{
+				"status": "Checked-Out",
+			}).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Model(&models.BookingInfo{}).
+			Where("booking_id = ? AND booking_room_id = ? AND deleted_at IS NULL", bookingID, bookingRoomID).
+			Updates(map[string]interface{}{
+				"expires_at": now,
+				"status":     "EXPIRED",
+			}).Error; err != nil {
+			return err
+		}
+
+		if br.RoomID != 0 {
+			if err := tx.Model(&models.Room{}).
+				Where("id = ?", br.RoomID).
+				Updates(map[string]interface{}{"status": "Cleaning"}).Error; err != nil {
+				return err
+			}
+		}
+
+		var remaining int64
+		if err := tx.Model(&models.BookingRoom{}).
+			Where("booking_id = ? AND deleted_at IS NULL AND (status IS NULL OR status <> ?)", bookingID, "Checked-Out").
+			Count(&remaining).Error; err != nil {
+			return err
+		}
+
+		if remaining == 0 {
+			if err := tx.Model(&booking).Updates(map[string]interface{}{
+				"status":    "Checked-Out",
+				"check_out": now,
+			}).Error; err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
 func (s *BookingService) AutoCheckoutDue(ctx context.Context, now time.Time) error {
 	if ctx.Err() != nil {
 		return ctx.Err()

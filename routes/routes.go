@@ -107,6 +107,7 @@ func SetupRouter(
 
 			bookings.DELETE("/:id", bc.DeleteBooking)
 			bookings.POST("/:id/checkout", bc.CheckoutBooking)
+			bookings.POST("/:id/rooms/:roomId/checkout", bc.CheckoutBookingRoom)
 			bookings.GET("/:id/guests", gc.GetGuestsByBookingID)
 		}
 

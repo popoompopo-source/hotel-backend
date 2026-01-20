@@ -873,3 +873,77 @@ func (ctrl *BookingController) CheckoutBooking(c *gin.Context) {
 		"message": "Checkout สำเร็จ",
 	})
 }
+
+// CheckoutBookingRoom: เช็คเอ้าท์เฉพาะห้องใน booking
+func (ctrl *BookingController) CheckoutBookingRoom(c *gin.Context) {
+	bookingIDStr := c.Param("id")
+	roomIDStr := c.Param("roomId")
+	if bookingIDStr == "" || roomIDStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": gin.H{
+				"code":    "error.invalidParams",
+				"message": "ต้องระบุ bookingId และ bookingRoomId",
+			},
+		})
+		return
+	}
+
+	bookingID, err := strconv.ParseUint(bookingIDStr, 10, 64)
+	if err != nil || bookingID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": gin.H{
+				"code":    "error.invalidBookingId",
+				"message": "bookingId ไม่ถูกต้อง",
+			},
+		})
+		return
+	}
+
+	roomID, err := strconv.ParseUint(roomIDStr, 10, 64)
+	if err != nil || roomID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": gin.H{
+				"code":    "error.invalidBookingRoomId",
+				"message": "bookingRoomId ไม่ถูกต้อง",
+			},
+		})
+		return
+	}
+
+	if err := ctrl.BookingSvc.CheckoutBookingRoom(uint(bookingID), uint(roomID)); err != nil {
+		log.Printf("CheckoutBookingRoom error: %v", err)
+
+		if strings.Contains(err.Error(), "not_checked_in") {
+			c.JSON(http.StatusConflict, gin.H{
+				"error": gin.H{
+					"code":    "error.notCheckedIn",
+					"message": "ไม่สามารถ checkout ได้ เนื่องจากยังไม่ check-in",
+				},
+			})
+			return
+		}
+		if strings.Contains(err.Error(), "booking_room_not_found") {
+			c.JSON(http.StatusNotFound, gin.H{
+				"error": gin.H{
+					"code":    "error.bookingRoomNotFound",
+					"message": "ไม่พบห้องที่ต้องการ checkout",
+				},
+			})
+			return
+		}
+
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": gin.H{
+				"code":    "error.checkoutFailed",
+				"message": "Checkout ไม่สำเร็จ",
+				"details": err.Error(),
+			},
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":  "success",
+		"message": "Checkout ห้องสำเร็จ",
+	})
+}
