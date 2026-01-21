@@ -452,21 +452,29 @@ func (c *GuestController) CreateGuest(ctx *gin.Context) {
 	// base64 images (React ส่ง faceImageBase64/documentImageBase64)
 	faceB64 := getString("faceImageBase64", "face_image_base64")
 	if faceB64 != "" {
-		path, err := services.SaveBase64Image(faceB64, "faces")
+		path, driveID, driveURL, err := services.SaveBase64ImageWithDrive(faceB64, "faces")
 		if err != nil {
 			log.Println("❌ save face image failed:", err)
 		} else {
 			g.FaceImagePath = path
+			if driveID != "" {
+				g.FaceDriveFileID = driveID
+				g.FaceDriveViewURL = driveURL
+			}
 		}
 	}
 
 	docB64 := getString("documentImageBase64", "document_image_base64")
 	if docB64 != "" {
-		path, err := services.SaveBase64Image(docB64, "documents")
+		path, driveID, driveURL, err := services.SaveBase64ImageWithDrive(docB64, "documents")
 		if err != nil {
 			log.Println("❌ save document image failed:", err)
 		} else {
 			g.DocumentImagePath = path
+			if driveID != "" {
+				g.DocumentDriveFileID = driveID
+				g.DocumentDriveViewURL = driveURL
+			}
 		}
 	}
 

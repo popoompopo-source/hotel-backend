@@ -72,10 +72,14 @@ func CreateConsentLog(c *gin.Context) {
 
 	// try to save face image if provided
 	var savedImagePath string
+	var savedDriveFileID string
+	var savedDriveViewURL string
 	if payload.FaceImageBase64 != nil && strings.TrimSpace(*payload.FaceImageBase64) != "" {
 		// SaveBase64Image will accept either a data URI ("data:image/png;base64,...") or a raw base64 string
-		if path, err := services.SaveBase64Image(*payload.FaceImageBase64, "faces"); err == nil {
+		if path, driveID, driveURL, err := services.SaveBase64ImageWithDrive(*payload.FaceImageBase64, "faces"); err == nil {
 			savedImagePath = path
+			savedDriveFileID = driveID
+			savedDriveViewURL = driveURL
 			log.Printf("✅ saved face image: %s", path)
 		} else {
 			log.Printf("⚠️ could not save face image: %v", err)
@@ -105,6 +109,10 @@ func CreateConsentLog(c *gin.Context) {
 		var g models.Guest
 		if err := config.DB.First(&g, *payload.GuestID).Error; err == nil {
 			g.FaceImagePath = savedImagePath
+			if savedDriveFileID != "" {
+				g.FaceDriveFileID = savedDriveFileID
+				g.FaceDriveViewURL = savedDriveViewURL
+			}
 			if err := config.DB.Save(&g).Error; err != nil {
 				log.Printf("⚠️ failed to save face image path to guest %d: %v", *payload.GuestID, err)
 			}

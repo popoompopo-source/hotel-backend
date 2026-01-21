@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,17 +26,56 @@ func resolveUploadsDir() string {
 }
 
 func SaveBase64Image(b64 string, subdir string) (string, error) {
-	if cloudName, apiKey, apiSecret, ok := cloudinaryConfig(); ok {
-		return uploadToCloudinary(cloudName, apiKey, apiSecret, b64, subdir)
-	}
-
-	if idx := strings.Index(b64, "base64,"); idx >= 0 {
-		b64 = b64[idx+7:]
-	}
-
-	data, err := base64.StdEncoding.DecodeString(b64)
+	data, contentType, err := decodeBase64Image(b64)
 	if err != nil {
-		return "", fmt.Errorf("decode base64: %w", err)
+		return "", err
+	}
+
+	return savePrimaryImage(b64, data, contentType, subdir)
+}
+
+func SaveBase64ImageWithDrive(b64 string, subdir string) (string, string, string, error) {
+	data, contentType, err := decodeBase64Image(b64)
+	if err != nil {
+		return "", "", "", err
+	}
+
+	primaryURL, err := savePrimaryImage(b64, data, contentType, subdir)
+	if err != nil {
+		return "", "", "", err
+	}
+
+	if !driveConfigOK() {
+		return primaryURL, "", "", nil
+	}
+
+	driveSvc, err := getDriveService()
+	if err != nil {
+		log.Printf("drive init failed: %v", err)
+		return primaryURL, "", "", nil
+	}
+
+	folderID, _, err := driveSvc.EnsureFolder(subdir, driveSvc.RootFolderID())
+	if err != nil {
+		log.Printf("drive ensure folder failed: %v", err)
+		return primaryURL, "", "", nil
+	}
+
+	ext := extensionForContentType(contentType)
+	filename := fmt.Sprintf("%s_%d%s", sanitizeName(subdir), time.Now().UnixNano(), ext)
+	fileID, viewURL, err := driveSvc.UploadBytes(folderID, filename, contentType, data)
+	if err != nil {
+		log.Printf("drive upload failed: %v", err)
+		return primaryURL, "", "", nil
+	}
+
+	return primaryURL, fileID, viewURL, nil
+}
+
+func savePrimaryImage(b64 string, data []byte, contentType, subdir string) (string, error) {
+	if cloudName, apiKey, apiSecret, ok := cloudinaryConfig(); ok {
+		payload := normalizeBase64DataURI(b64, contentType)
+		return uploadToCloudinary(cloudName, apiKey, apiSecret, payload, subdir)
 	}
 
 	baseDir := resolveUploadsDir()
@@ -44,7 +84,8 @@ func SaveBase64Image(b64 string, subdir string) (string, error) {
 		return "", fmt.Errorf("mkdir uploads dir: %w", err)
 	}
 
-	filename := fmt.Sprintf("%d.jpg", time.Now().UnixNano())
+	ext := extensionForContentType(contentType)
+	filename := fmt.Sprintf("%d%s", time.Now().UnixNano(), ext)
 	fullpath := filepath.Join(dir, filename)
 
 	if err := os.WriteFile(fullpath, data, 0644); err != nil {
@@ -53,6 +94,61 @@ func SaveBase64Image(b64 string, subdir string) (string, error) {
 
 	// เก็บลง DB เป็น "faces/xxx.jpg"
 	return filepath.ToSlash(filepath.Join(subdir, filename)), nil
+}
+
+func decodeBase64Image(b64 string) ([]byte, string, error) {
+	payload := strings.TrimSpace(b64)
+	if payload == "" {
+		return nil, "", fmt.Errorf("empty base64 image")
+	}
+
+	contentType := "image/jpeg"
+	if idx := strings.Index(payload, "base64,"); idx >= 0 {
+		meta := payload[:idx]
+		payload = payload[idx+7:]
+		if strings.HasPrefix(meta, "data:") {
+			if semi := strings.Index(meta, ";"); semi > 5 {
+				ct := strings.TrimSpace(strings.TrimPrefix(meta[:semi], "data:"))
+				if ct != "" {
+					contentType = ct
+				}
+			}
+		}
+	}
+
+	data, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return nil, "", fmt.Errorf("decode base64: %w", err)
+	}
+
+	return data, contentType, nil
+}
+
+func normalizeBase64DataURI(b64 string, contentType string) string {
+	payload := strings.TrimSpace(b64)
+	if payload == "" {
+		return payload
+	}
+	if strings.Contains(payload, "base64,") {
+		return payload
+	}
+	if strings.TrimSpace(contentType) == "" {
+		contentType = "image/jpeg"
+	}
+	return fmt.Sprintf("data:%s;base64,%s", contentType, payload)
+}
+
+func extensionForContentType(contentType string) string {
+	switch strings.ToLower(strings.TrimSpace(contentType)) {
+	case "image/png":
+		return ".png"
+	case "image/webp":
+		return ".webp"
+	case "image/jpg", "image/jpeg":
+		return ".jpg"
+	default:
+		return ".jpg"
+	}
 }
 
 type cloudinaryUploadResponse struct {
@@ -79,7 +175,7 @@ func uploadToCloudinary(cloudName, apiKey, apiSecret, b64, folder string) (strin
 		return "", fmt.Errorf("empty base64 image")
 	}
 	if !strings.Contains(payload, "base64,") {
-		payload = "data:image/jpeg;base64," + payload
+		return "", fmt.Errorf("cloudinary upload expects base64 data URI")
 	}
 
 	timestamp := time.Now().Unix()

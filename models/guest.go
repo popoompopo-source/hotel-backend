@@ -33,10 +33,14 @@ type Guest struct {
 
     IDType          string `json:"idType"`
     IDNumber        string `json:"idNumber"`
-    IDIssuedCountry string `json:"idIssuedCountry"`
+	IDIssuedCountry string `json:"idIssuedCountry"`
 
-    FaceImagePath     string `json:"faceImagePath"`
-    DocumentImagePath string `json:"documentImagePath"`
+	FaceImagePath     string `json:"faceImagePath"`
+	DocumentImagePath string `json:"documentImagePath"`
+	FaceDriveFileID   string `gorm:"column:face_drive_file_id" json:"faceDriveFileId"`
+	FaceDriveViewURL  string `gorm:"column:face_drive_view_url" json:"faceDriveViewUrl"`
+	DocumentDriveFileID  string `gorm:"column:document_drive_file_id" json:"documentDriveFileId"`
+	DocumentDriveViewURL string `gorm:"column:document_drive_view_url" json:"documentDriveViewUrl"`
 
     // เพิ่มฟิลด์นี้เพื่อเก็บอีเมล
     Email string `json:"email"`
