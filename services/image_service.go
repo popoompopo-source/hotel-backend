@@ -61,9 +61,23 @@ func SaveBase64ImageWithDrive(b64 string, subdir string) (string, string, string
 		return primaryURL, "", "", nil
 	}
 
-	ext := extensionForContentType(contentType)
+	driveData := data
+	driveContentType := contentType
+	if strings.HasPrefix(primaryURL, "http://") || strings.HasPrefix(primaryURL, "https://") {
+		downloaded, ct, err := downloadImage(primaryURL)
+		if err != nil {
+			log.Printf("drive download failed: %v", err)
+		} else {
+			driveData = downloaded
+			if ct != "" {
+				driveContentType = ct
+			}
+		}
+	}
+
+	ext := extensionForContentType(driveContentType)
 	filename := fmt.Sprintf("%s_%d%s", sanitizeName(subdir), time.Now().UnixNano(), ext)
-	fileID, viewURL, err := driveSvc.UploadBytes(folderID, filename, contentType, data)
+	fileID, viewURL, err := driveSvc.UploadBytes(folderID, filename, driveContentType, driveData)
 	if err != nil {
 		log.Printf("drive upload failed: %v", err)
 		return primaryURL, "", "", nil
@@ -149,6 +163,30 @@ func extensionForContentType(contentType string) string {
 	default:
 		return ".jpg"
 	}
+}
+
+func downloadImage(rawURL string) ([]byte, string, error) {
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("download build request: %w", err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("download request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("download status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, "", fmt.Errorf("download read: %w", err)
+	}
+
+	return body, strings.TrimSpace(resp.Header.Get("Content-Type")), nil
 }
 
 type cloudinaryUploadResponse struct {
