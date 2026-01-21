@@ -11,6 +11,7 @@ import (
 
 	"hotel-backend/config"
 	"hotel-backend/models"
+	"hotel-backend/services"
 	"hotel-backend/utils"
 
 	"github.com/gin-gonic/gin"
@@ -35,6 +36,7 @@ type activateAdminPayload struct {
 	Email    string `json:"email"`
 	Token    string `json:"token"`
 	Password string `json:"password"`
+	AvatarBase64 string `json:"avatarBase64"`
 }
 
 type updateAdminRolePayload struct {
@@ -253,6 +255,12 @@ func ActivateAdmin(c *gin.Context) {
 		"password":            string(hash),
 		"reset_token":         nil,
 		"reset_token_expires": nil,
+	}
+
+	if avatar := strings.TrimSpace(payload.AvatarBase64); avatar != "" {
+		if path, err := services.SaveBase64Image(avatar, "avatars"); err == nil {
+			updates["avatar_path"] = path
+		}
 	}
 
 	if admin.DeletedAt.Valid {
