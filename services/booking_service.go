@@ -23,6 +23,26 @@ func timePtr(t time.Time) *time.Time {
 	return &t
 }
 
+func isSameDate(a, b time.Time) bool {
+	return a.Year() == b.Year() && a.Month() == b.Month() && a.Day() == b.Day()
+}
+
+func isCheckinAllowedToday(booking *models.Booking, now time.Time) bool {
+	if booking == nil {
+		return false
+	}
+	target := booking.CheckInDate
+	if target == nil {
+		target = booking.CheckIn
+	}
+	if target == nil {
+		return true
+	}
+	t := *target
+	n := now.In(t.Location())
+	return isSameDate(n, t)
+}
+
 // BookingService เป็น wrapper รอบ *gorm.DB เพื่อแยก logic ของ booking
 type BookingService struct {
 	DB *gorm.DB
@@ -341,6 +361,11 @@ func (s *BookingService) FinalizeCheckInTransaction(
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&booking, bookingID).Error; err != nil {
 			return err
+		}
+
+		// allow check-in only on check-in date
+		if !isCheckinAllowedToday(&booking, now) {
+			return errors.New("checkin_not_allowed_today")
 		}
 
 		if booking.CheckedInAt == nil && !booking.CheckinCompleted {

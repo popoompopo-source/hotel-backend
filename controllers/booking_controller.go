@@ -358,6 +358,22 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 		return
 	}
 
+	// block check-in if not on check-in date (unless already completed)
+	if !strings.EqualFold(strings.TrimSpace(bi.Status), "COMPLETED") {
+		var booking models.Booking
+		if err := ctrl.BookingSvc.DB.Select("id, check_in, check_in_date").Where("id = ?", bi.BookingID).First(&booking).Error; err == nil {
+			if !isCheckinAllowedToday(&booking, time.Now().UTC()) {
+				c.JSON(http.StatusForbidden, gin.H{
+					"error": gin.H{
+						"code":    "error.checkinNotAllowedToday",
+						"message": "สามารถเช็กอินได้เฉพาะวันเข้าพักเท่านั้น",
+					},
+				})
+				return
+			}
+		}
+	}
+
 	bookingRoomIdStr := strings.TrimSpace(c.Query("bookingRoomId"))
 	if bookingRoomIdStr != "" {
 		if parsed, err := strconv.ParseUint(bookingRoomIdStr, 10, 64); err == nil {
@@ -401,6 +417,19 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 			},
 		})
 		return
+	}
+
+	// Block check-in if not on check-in date (unless already completed)
+	if !strings.EqualFold(strings.TrimSpace(bi.Status), "COMPLETED") {
+		if !isCheckinAllowedToday(&booking, time.Now().UTC()) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": gin.H{
+					"code":    "error.checkinNotAllowedToday",
+					"message": "สามารถเช็กอินได้เฉพาะวันเข้าพักเท่านั้น",
+				},
+			})
+			return
+		}
 	}
 
 	// ✅ Block if booking already Checked-Out
@@ -568,6 +597,10 @@ func (ctrl *BookingController) ConfirmCheckIn(c *gin.Context) {
 		log.Printf("FinalizeCheckInTransaction error (token=%s): %v", payload.Token, err)
 		if strings.Contains(err.Error(), "invalid_or_expired_token") {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "error.invalidOrExpiredToken", "message": "ลิงก์การเช็คอินไม่ถูกต้องหรือหมดอายุ"}})
+			return
+		}
+		if strings.Contains(err.Error(), "checkin_not_allowed_today") {
+			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "error.checkinNotAllowedToday", "message": "Check-in allowed only on check-in date"}})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "error.finalizeFailed", "message": "ไม่สามารถยืนยันการเช็คอินได้", "details": err.Error()}})
@@ -808,6 +841,23 @@ func (ctrl *BookingController) GetBookingDetails(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, response)
+}
+
+// checkin allowed only on booking check-in date (date-only compare)
+func isCheckinAllowedToday(booking *models.Booking, now time.Time) bool {
+	if booking == nil {
+		return false
+	}
+	target := booking.CheckInDate
+	if target == nil {
+		target = booking.CheckIn
+	}
+	if target == nil {
+		return true
+	}
+	t := *target
+	n := now.In(t.Location())
+	return n.Year() == t.Year() && n.Month() == t.Month() && n.Day() == t.Day()
 }
 
 // ---------------------------
