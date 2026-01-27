@@ -81,8 +81,10 @@ func Login(c *gin.Context) {
 		}
 	}
 
+	// Block login for deleted admins
 	if admin.DeletedAt.Valid {
-		_ = config.DB.Unscoped().Model(&admin).Update("deleted_at", nil).Error
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "account_disabled"})
+		return
 	}
 
 	stored := admin.Password
