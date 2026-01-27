@@ -4,11 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"hotel-backend/config"
 	"hotel-backend/models"
+	"hotel-backend/utils"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -148,13 +150,24 @@ func ForgotPassword(c *gin.Context) {
 
 	var admin models.Admin
 	if err := config.DB.Where("username = ?", email).First(&admin).Error; err == nil {
-		token, err := generateTokenHex(24)
-		if err == nil {
-			expiry := time.Now().Add(1 * time.Hour)
-			config.DB.Model(&admin).Updates(map[string]any{
-				"reset_token":         token,
-				"reset_token_expires": expiry,
-			})
+		if !admin.DeletedAt.Valid {
+			token, err := generateTokenHex(24)
+			if err == nil {
+				expiry := time.Now().Add(1 * time.Hour)
+				_ = config.DB.Model(&admin).Updates(map[string]any{
+					"reset_token":         token,
+					"reset_token_expires": expiry,
+				}).Error
+
+				frontend := utils.EnvOrDefault("FRONTEND_ADMIN_URL", "")
+				if frontend == "" {
+					frontend = utils.EnvOrDefault("FRONTEND_URL", "http://localhost:3000")
+				}
+				frontend = strings.TrimRight(frontend, "/")
+				resetLink := frontend + "/#/forgot-password/" + token + "?email=" + url.QueryEscape(email)
+
+				_ = utils.SendAdminResetEmail(email, resetLink, admin.FullName)
+			}
 		}
 	}
 
