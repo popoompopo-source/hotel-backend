@@ -27,21 +27,55 @@ func isSameDate(a, b time.Time) bool {
 	return a.Year() == b.Year() && a.Month() == b.Month() && a.Day() == b.Day()
 }
 
-func isCheckinAllowedToday(booking *models.Booking, now time.Time) bool {
+func isCheckinAllowedNow(booking *models.Booking, now time.Time) bool {
 	if booking == nil {
 		return false
 	}
-	target := booking.CheckInDate
-	if target == nil {
-		target = booking.CheckIn
+	start := booking.CheckIn
+	if start == nil {
+		start = booking.CheckInDate
 	}
-	if target == nil {
+	end := booking.CheckOut
+	if end == nil {
+		end = booking.CheckOutDate
+	}
+	if start == nil && end == nil {
 		return true
 	}
-	t := *target
-	n := now.In(t.Location())
-	return isSameDate(n, t)
+	loc := now.Location()
+	if start != nil {
+		loc = start.Location()
+	} else if end != nil {
+		loc = end.Location()
+	}
+	n := now.In(loc)
+	var startTime time.Time
+	if start != nil {
+		st := start.In(loc)
+		startTime = st
+	} else {
+		startTime = time.Time{}
+	}
+	var endTime time.Time
+	if end != nil {
+		et := end.In(loc)
+		if et.Hour() == 0 && et.Minute() == 0 && et.Second() == 0 && et.Nanosecond() == 0 {
+			endTime = time.Date(et.Year(), et.Month(), et.Day(), 23, 59, 59, 999000000, loc)
+		} else {
+			endTime = et
+		}
+	} else {
+		endTime = time.Date(9999, 12, 31, 23, 59, 59, 0, loc)
+	}
+	if n.Before(startTime) {
+		return false
+	}
+	if n.After(endTime) {
+		return false
+	}
+	return true
 }
+
 
 // BookingService เป็น wrapper รอบ *gorm.DB เพื่อแยก logic ของ booking
 type BookingService struct {
@@ -364,7 +398,7 @@ func (s *BookingService) FinalizeCheckInTransaction(
 		}
 
 		// allow check-in only on check-in date
-		if !isCheckinAllowedToday(&booking, now) {
+		if !isCheckinAllowedNow(&booking, now) {
 			return errors.New("checkin_not_allowed_today")
 		}
 

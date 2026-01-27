@@ -362,11 +362,11 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 	if !strings.EqualFold(strings.TrimSpace(bi.Status), "COMPLETED") {
 		var booking models.Booking
 		if err := ctrl.BookingSvc.DB.Select("id, check_in, check_in_date").Where("id = ?", bi.BookingID).First(&booking).Error; err == nil {
-			if !isCheckinAllowedToday(&booking, time.Now().UTC()) {
+			if !isCheckinAllowedNow(&booking, time.Now().UTC()) {
 				c.JSON(http.StatusForbidden, gin.H{
 					"error": gin.H{
 						"code":    "error.checkinNotAllowedToday",
-						"message": "สามารถเช็กอินได้เฉพาะวันเข้าพักเท่านั้น",
+						"message": "Check-in allowed only during stay period",
 					},
 				})
 				return
@@ -421,11 +421,11 @@ func (ctrl *BookingController) VerifyToken(c *gin.Context) {
 
 	// Block check-in if not on check-in date (unless already completed)
 	if !strings.EqualFold(strings.TrimSpace(bi.Status), "COMPLETED") {
-		if !isCheckinAllowedToday(&booking, time.Now().UTC()) {
+		if !isCheckinAllowedNow(&booking, time.Now().UTC()) {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error": gin.H{
 					"code":    "error.checkinNotAllowedToday",
-					"message": "สามารถเช็กอินได้เฉพาะวันเข้าพักเท่านั้น",
+					"message": "Check-in allowed only during stay period",
 				},
 			})
 			return
@@ -600,7 +600,7 @@ func (ctrl *BookingController) ConfirmCheckIn(c *gin.Context) {
 			return
 		}
 		if strings.Contains(err.Error(), "checkin_not_allowed_today") {
-			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "error.checkinNotAllowedToday", "message": "Check-in allowed only on check-in date"}})
+			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "error.checkinNotAllowedToday", "message": "Check-in allowed only during stay period"}})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "error.finalizeFailed", "message": "ไม่สามารถยืนยันการเช็คอินได้", "details": err.Error()}})
@@ -844,21 +844,59 @@ func (ctrl *BookingController) GetBookingDetails(c *gin.Context) {
 }
 
 // checkin allowed only on booking check-in date (date-only compare)
-func isCheckinAllowedToday(booking *models.Booking, now time.Time) bool {
+func isCheckinAllowedNow(booking *models.Booking, now time.Time) bool {
 	if booking == nil {
 		return false
 	}
-	target := booking.CheckInDate
-	if target == nil {
-		target = booking.CheckIn
+	start := booking.CheckIn
+	if start == nil {
+		start = booking.CheckInDate
 	}
-	if target == nil {
+	end := booking.CheckOut
+	if end == nil {
+		end = booking.CheckOutDate
+	}
+	if start == nil && end == nil {
 		return true
 	}
-	t := *target
-	n := now.In(t.Location())
-	return n.Year() == t.Year() && n.Month() == t.Month() && n.Day() == t.Day()
+	// normalize to booking location when possible
+	loc := now.Location()
+	if start != nil {
+		loc = start.Location()
+	} else if end != nil {
+		loc = end.Location()
+	}
+	n := now.In(loc)
+	var startTime time.Time
+	if start != nil {
+		st := start.In(loc)
+		startTime = st
+	} else {
+		// no start: allow from beginning of time
+		startTime = time.Time{}
+	}
+	var endTime time.Time
+	if end != nil {
+		et := end.In(loc)
+		// if end has no time component (date-only), allow until end of that day
+		if et.Hour() == 0 && et.Minute() == 0 && et.Second() == 0 && et.Nanosecond() == 0 {
+			endTime = time.Date(et.Year(), et.Month(), et.Day(), 23, 59, 59, 999000000, loc)
+		} else {
+			endTime = et
+		}
+	} else {
+		// no end: allow forever
+		endTime = time.Date(9999, 12, 31, 23, 59, 59, 0, loc)
+	}
+	if n.Before(startTime) {
+		return false
+	}
+	if n.After(endTime) {
+		return false
+	}
+	return true
 }
+
 
 // ---------------------------
 // 5.5) Booking Infos by Booking ID
